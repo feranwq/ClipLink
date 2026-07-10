@@ -15,6 +15,10 @@ import {
   getWindowChromeSpec,
   getSyncStatusTone
 } from '../main/ets/utils/PageScaffoldUtil';
+import {
+  buildImageUploadFileName,
+  shouldAutomaticallyDownloadProfile
+} from '../main/ets/utils/SyncPolicyUtil';
 
 export default function testsuite() {
   describe('PageScaffoldUtil', () => {
@@ -124,6 +128,23 @@ export default function testsuite() {
       expect(chrome.usesFullscreenLayout).assertEqual(false);
       expect(chrome.usesTransparentSystemBars).assertEqual(false);
       expect(chrome.managesNavigationBar).assertEqual(false);
+    });
+
+    it('limits automatic downloads while keeping inline text automatic', 0, () => {
+      expect(shouldAutomaticallyDownloadProfile('Text', false, 0)).assertEqual(true);
+      expect(shouldAutomaticallyDownloadProfile('Text', true, 1024 * 1024)).assertEqual(true);
+      expect(shouldAutomaticallyDownloadProfile('Text', true, 1024 * 1024 + 1)).assertEqual(false);
+      expect(shouldAutomaticallyDownloadProfile('Image', true, 5 * 1024 * 1024)).assertEqual(true);
+      expect(shouldAutomaticallyDownloadProfile('Image', true, 5 * 1024 * 1024 + 1)).assertEqual(false);
+      expect(shouldAutomaticallyDownloadProfile('File', true, 1)).assertEqual(false);
+      expect(shouldAutomaticallyDownloadProfile('Group', true, 1)).assertEqual(false);
+    });
+
+    it('includes millisecond, device, and nonce components in image upload names', 0, () => {
+      const first = buildImageUploadFileName(1720600000123, 'device:a/b', 1);
+      const second = buildImageUploadFileName(1720600000123, 'device:a/b', 2);
+      expect(first).assertEqual('Image_1720600000123_device_a_b_1.png');
+      expect(second).assertEqual('Image_1720600000123_device_a_b_2.png');
     });
   });
 }

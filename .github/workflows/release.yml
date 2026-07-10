@@ -20,6 +20,10 @@ jobs:
       - name: Prepare build profile (unsigned CI config)
         run: cp build-profile.ci.json5 build-profile.json5
 
+      - name: Prepare app version from release tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: node scripts/prepare-app-version.cjs "$GITHUB_REF_NAME"
+
       - name: Install ohpm dependencies
         run: ohpm install --all
 

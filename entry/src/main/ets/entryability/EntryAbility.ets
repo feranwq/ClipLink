@@ -11,6 +11,7 @@ export default class EntryAbility extends UIAbility {
     console.info('[EntryAbility] onCreate');
     AppStorage.setOrCreate('abilityContext', this.context);
     AppStorage.setOrCreate('historyRefreshToken', 0);
+    AppStorage.setOrCreate('configScopeToken', 0);
     AppStorage.setOrCreate('safeAreaTop', 44);
     AppStorage.setOrCreate('safeAreaBottom', 0);
     this.syncSystemTheme(this.context?.config?.colorMode);

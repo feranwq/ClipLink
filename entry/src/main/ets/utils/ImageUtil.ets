@@ -2,9 +2,11 @@ import fs from '@ohos.file.fs';
 import Environment from '@ohos.file.environment';
 import abilityAccessCtrl from '@ohos.abilityAccessCtrl';
 import { image } from '@kit.ImageKit';
+import { buildImageUploadFileName } from './SyncPolicyUtil';
 
 export class ImageUtil {
   private static downloadPermissionPromise: Promise<boolean> | null = null;
+  private static imageNameSequence: number = 0;
 
   private static getAbilityContext(): Context {
     const context = AppStorage.get<Context>('abilityContext');
@@ -37,16 +39,9 @@ export class ImageUtil {
     }
   }
 
-  static createPngFileName(): string {
-    const now = new Date();
-    const timestamp =
-      `${now.getFullYear()}` +
-      `${(now.getMonth() + 1).toString().padStart(2, '0')}` +
-      `${now.getDate().toString().padStart(2, '0')}` +
-      `_${now.getHours().toString().padStart(2, '0')}` +
-      `${now.getMinutes().toString().padStart(2, '0')}` +
-      `${now.getSeconds().toString().padStart(2, '0')}`;
-    return `Image_${timestamp}.png`;
+  static createPngFileName(clientDeviceId: string): string {
+    ImageUtil.imageNameSequence += 1;
+    return buildImageUploadFileName(Date.now(), clientDeviceId, ImageUtil.imageNameSequence);
   }
 
   static async saveBufferToDownloadFile(

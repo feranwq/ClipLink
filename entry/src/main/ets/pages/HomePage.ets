@@ -16,6 +16,7 @@ import {
   getClipboardPreviewMode,
   getSyncStatusTone
 } from '../utils/PageScaffoldUtil';
+import { shouldAutomaticallyDownloadProfile } from '../utils/SyncPolicyUtil';
 
 interface HomeHistoryPreviewItem extends HistoryRecordDto {
   previewPixelMap?: image.PixelMap;
@@ -37,10 +38,13 @@ export default struct HomePage {
   @StorageLink('isPollingEnabled') isPollingEnabled: boolean = false;
   @StorageLink('historyRefreshToken') @Watch('handleHistoryRefreshTokenChange')
   historyRefreshToken: number = 0;
+  @StorageLink('configScopeToken') @Watch('handleConfigScopeTokenChange')
+  configScopeToken: number = 0;
   private pollingController: PollingController = new PollingController();
   private historyStorageService: HistoryStorageService = HistoryStorageService.getInstance();
   private syncStatusTimer: number = -1;
   private initToken: number = 0;
+  private latestHistoryLoadSeq: number = 0;
   private lastRemoteContentId: string = '';
   private readonly clipboardUpdateHandler = (): void => {
     void this.loadCurrentClipboard();
@@ -169,11 +173,12 @@ export default struct HomePage {
         }
         try {
           const data = await ImageUtil.encodePixelMapAsPng(pixelMap);
+          const config = ConfigService.getInstance().getConfig();
           const profile = await syncService.uploadImageContent(
             data,
-            ImageUtil.createPngFileName()
+            ImageUtil.createPngFileName(config.clientDeviceId)
           );
-          this.lastRemoteContentId = `${profile.type}-${profile.hash}`;
+          this.lastRemoteContentId = profile.contentId || `${profile.type}-${profile.hash}`;
         } finally {
           void pixelMap.release();
         }
@@ -183,7 +188,7 @@ export default struct HomePage {
           throw new Error('Current clipboard is not supported text or image data');
         }
         const profile = await syncService.uploadTextContent(text);
-        this.lastRemoteContentId = `${profile.type}-${profile.hash}`;
+        this.lastRemoteContentId = profile.contentId || `${profile.type}-${profile.hash}`;
         this.currentText = text;
       }
       await this.syncLatestHistoryFromServer();
@@ -203,10 +208,25 @@ export default struct HomePage {
       this.syncStatus = 'Downloading...';
     }
     try {
+      const configToken = this.configScopeToken;
       const syncService = this.createSyncService();
       const profile = await syncService.getProfile();
+      if (configToken !== this.configScopeToken) {
+        return;
+      }
       const remoteContentId = profile.contentId || `${profile.type}-${profile.hash}`;
       if (isAutomatic && remoteContentId === this.lastRemoteContentId) {
+        return;
+      }
+
+      if (
+        isAutomatic &&
+        !shouldAutomaticallyDownloadProfile(profile.type, profile.hasData, profile.size)
+      ) {
+        // Record the revision before returning so unsupported/large profiles are not polled forever.
+        this.lastRemoteContentId = remoteContentId;
+        this.syncStatus = `Remote ${profile.type.toLowerCase()} available — tap Download`;
+        await this.syncLatestHistoryFromServer();
         return;
       }
 
@@ -214,11 +234,20 @@ export default struct HomePage {
         const text = profile.hasData
           ? await syncService.downloadHistoryText(`Text-${profile.hash}`)
           : profile.text;
+        if (configToken !== this.configScopeToken) {
+          return;
+        }
         await ClipboardUtil.setClipboardText(text);
       } else if (profile.type === 'Image' && profile.hasData) {
         const binary = await syncService.downloadHistoryBinary(`Image-${profile.hash}`);
+        if (configToken !== this.configScopeToken) {
+          return;
+        }
         const pixelMap = await ImageUtil.createPixelMapFromBuffer(binary);
         try {
+          if (configToken !== this.configScopeToken) {
+            return;
+          }
           await ClipboardUtil.setClipboardImage(pixelMap);
         } finally {
           void pixelMap.release();
@@ -265,12 +294,27 @@ export default struct HomePage {
     void this.loadLatestHistory();
   }
 
+  private handleConfigScopeTokenChange(): void {
+    this.initToken += 1;
+    this.pollingController.stop();
+    this.lastRemoteContentId = '';
+    this.latestHistoryLoadSeq += 1;
+    const previousPixelMap = this.latestHistoryItem?.previewPixelMap;
+    if (previousPixelMap) {
+      void previousPixelMap.release();
+    }
+    this.latestHistoryItem = undefined;
+    void this.initializePage();
+  }
+
   private async syncLatestHistoryFromServer(): Promise<void> {
     try {
-      const records = await this.createSyncService().queryHistoryPages(1);
+      const syncService = this.createSyncService();
+      const scope = ConfigService.getInstance().getHistoryScope();
+      const records = await syncService.queryHistoryPages(1);
       if (records.length > 0) {
         await this.historyStorageService.upsertRecord(
-          ConfigService.getInstance().getHistoryScope(),
+          scope,
           records[0]
         );
       }
@@ -282,11 +326,16 @@ export default struct HomePage {
   }
 
   private async loadLatestHistory(): Promise<void> {
+    const seq = ++this.latestHistoryLoadSeq;
     try {
+      const scope = ConfigService.getInstance().getHistoryScope();
       const records = await this.historyStorageService.queryRecords(
-        ConfigService.getInstance().getHistoryScope(),
+        scope,
         1
       );
+      if (seq !== this.latestHistoryLoadSeq) {
+        return;
+      }
       const nextRecord = records.length > 0 ? records[0] : undefined;
       const previousPixelMap = this.latestHistoryItem?.previewPixelMap;
       if (!nextRecord) {

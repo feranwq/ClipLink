@@ -21,6 +21,7 @@ export default struct SettingsPage {
   @StorageLink('preferPureBlackInDark') storedPureBlackPreference: boolean = false;
   @StorageLink('systemColorMode') systemColorMode: number =
     ConfigurationConstant.ColorMode.COLOR_MODE_NOT_SET;
+  @StorageLink('configScopeToken') configScopeToken: number = 0;
   private saveStatusTimer: number = -1;
   private readonly sectionSpecs = getSettingsSectionSpecs();
 
@@ -163,6 +164,7 @@ export default struct SettingsPage {
       };
 
       await this.configService.saveConfig(config);
+      this.configScopeToken += 1;
       this.appTheme = config.theme;
       this.storedPureBlackPreference = config.preferPureBlackInDark;
       this.resolvedUserId = usage.userId;

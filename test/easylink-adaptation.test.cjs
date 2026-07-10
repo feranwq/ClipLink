@@ -44,3 +44,47 @@ test('supports image upload and keeps history images on demand', () => {
   assert.match(history, /\[Tap to download image\]/);
   assert.doesNotMatch(history, /loadImagePreviews/);
 });
+
+test('applies the fixed automatic-download policy and acknowledges skipped profiles', () => {
+  const policy = read('entry/src/main/ets/utils/SyncPolicyUtil.ets');
+  const home = read('entry/src/main/ets/pages/HomePage.ets');
+  assert.match(policy, /MAX_AUTOMATIC_TEXT_BYTES = 1 \* 1024 \* 1024/);
+  assert.match(policy, /MAX_AUTOMATIC_IMAGE_BYTES = 5 \* 1024 \* 1024/);
+  assert.match(home, /shouldAutomaticallyDownloadProfile\(profile\.type, profile\.hasData, profile\.size\)/);
+  assert.match(
+    home,
+    /if \([\s\S]*isAutomatic &&[\s\S]*!shouldAutomaticallyDownloadProfile[\s\S]+this\.lastRemoteContentId = remoteContentId/
+  );
+});
+
+test('invalidates Home and History state after connection scope changes', () => {
+  const ability = read('entry/src/main/ets/entryability/EntryAbility.ets');
+  const settings = read('entry/src/main/ets/pages/SettingsPage.ets');
+  const home = read('entry/src/main/ets/pages/HomePage.ets');
+  const history = read('entry/src/main/ets/pages/HistoryPage.ets');
+  assert.match(ability, /AppStorage\.setOrCreate\('configScopeToken', 0\)/);
+  assert.match(settings, /this\.configScopeToken \+= 1/);
+  assert.match(home, /@Watch\('handleConfigScopeTokenChange'\)/);
+  assert.match(history, /@Watch\('handleConfigScopeTokenChange'\)/);
+  assert.match(home, /this\.latestHistoryItem = undefined/);
+  assert.match(home, /configToken !== this\.configScopeToken/);
+  assert.match(history, /this\.historyList = \[\]/);
+});
+
+test('uses platform UTF-8 encoding and collision-resistant image object names', () => {
+  const hash = read('entry/src/main/ets/utils/HashUtil.ets');
+  const imageUtil = read('entry/src/main/ets/utils/ImageUtil.ets');
+  const home = read('entry/src/main/ets/pages/HomePage.ets');
+  assert.match(hash, /buffer\.from\(text, 'utf-8'\)/);
+  assert.doesNotMatch(hash, /stringToBytes/);
+  assert.match(imageUtil, /buildImageUploadFileName\(Date\.now\(\), clientDeviceId/);
+  assert.match(home, /ImageUtil\.createPngFileName\(config\.clientDeviceId\)/);
+});
+
+test('derives release metadata from semver tags before building the HAP', () => {
+  const workflow = read('.github/workflows/release.yml');
+  const app = read('AppScope/app.json5');
+  assert.match(workflow, /node scripts\/prepare-app-version\.cjs "\$GITHUB_REF_NAME"/);
+  assert.match(app, /"versionCode": 1000001/);
+  assert.match(app, /"versionName": "1\.0\.1"/);
+});

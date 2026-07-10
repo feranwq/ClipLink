@@ -24,6 +24,8 @@ export default struct HistoryPage {
   @State hasMore: boolean = true;
   @StorageLink('historyRefreshToken') @Watch('handleHistoryRefreshTokenChange')
   historyRefreshToken: number = 0;
+  @StorageLink('configScopeToken') @Watch('handleConfigScopeTokenChange')
+  configScopeToken: number = 0;
   @StorageLink('appTheme') appTheme: string = 'auto';
   @StorageLink('preferPureBlackInDark') preferPureBlackInDark: boolean = false;
   @StorageLink('systemColorMode') systemColorMode: number =
@@ -58,6 +60,17 @@ export default struct HistoryPage {
   }
 
   private handleHistoryRefreshTokenChange(): void {
+    void this.refresh();
+  }
+
+  private handleConfigScopeTokenChange(): void {
+    this.loadSeq += 1;
+    this.releasePreviewImages();
+    this.historyList = [];
+    this.currentPage = 1;
+    this.hasMore = true;
+    this.isLoadingMore = false;
+    this.isRefreshing = false;
     void this.refresh();
   }
 
