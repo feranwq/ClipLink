@@ -1,19 +1,23 @@
 import relationalStore from '@ohos.data.relationalStore';
 import { HistoryRecordDto } from '../types/ApiTypes';
 
-/**
- * History Storage Service
- * Manages local history records using RDB
- */
+/** Channel-scoped local metadata cache. Binary history data is downloaded only on user action. */
 export class HistoryStorageService {
   private static instance: HistoryStorageService;
   private store: relationalStore.RdbStore | null = null;
   private initPromise: Promise<void> | null = null;
   private initError: Error | null = null;
-  private readonly DB_NAME = 'SyncClipboardHistory.db';
-  private readonly TABLE_NAME = 'history';
+  private readonly DB_NAME = 'EasyLinkHistory.db';
+  private readonly TABLE_NAME = 'history_v2';
 
   private constructor() {}
+
+  static getInstance(): HistoryStorageService {
+    if (!HistoryStorageService.instance) {
+      HistoryStorageService.instance = new HistoryStorageService();
+    }
+    return HistoryStorageService.instance;
+  }
 
   private getAbilityContext(): Context {
     const context = AppStorage.get<Context>('abilityContext');
@@ -23,16 +27,6 @@ export class HistoryStorageService {
     return context as Context;
   }
 
-  static getInstance(): HistoryStorageService {
-    if (!HistoryStorageService.instance) {
-      HistoryStorageService.instance = new HistoryStorageService();
-    }
-    return HistoryStorageService.instance;
-  }
-
-  /**
-   * Initialize database
-   */
   async init(): Promise<void> {
     const config: relationalStore.StoreConfig = {
       name: this.DB_NAME,
@@ -42,10 +36,10 @@ export class HistoryStorageService {
     try {
       this.initError = null;
       this.store = await relationalStore.getRdbStore(this.getAbilityContext(), config);
-
-      const createTableSql = `
+      await this.store.executeSql(`
         CREATE TABLE IF NOT EXISTS ${this.TABLE_NAME} (
-          profileHash TEXT PRIMARY KEY,
+          scope TEXT NOT NULL,
+          profileHash TEXT NOT NULL,
           type TEXT NOT NULL,
           text TEXT,
           createTime TEXT,
@@ -56,12 +50,13 @@ export class HistoryStorageService {
           size INTEGER DEFAULT 0,
           hasData INTEGER DEFAULT 0,
           version INTEGER DEFAULT 0,
-          isDeleted INTEGER DEFAULT 0
+          isDeleted INTEGER DEFAULT 0,
+          PRIMARY KEY (scope, profileHash)
         )
-      `;
-
-      await this.store.executeSql(createTableSql);
-      console.info('[HistoryStorage] Database initialized');
+      `);
+      await this.store.executeSql(
+        `CREATE INDEX IF NOT EXISTS idx_history_v2_scope_access ON ${this.TABLE_NAME} (scope, lastAccessed DESC)`
+      );
     } catch (error) {
       console.error('[HistoryStorage] init error:', JSON.stringify(error));
       this.store = null;
@@ -95,43 +90,35 @@ export class HistoryStorageService {
     return this.store;
   }
 
-  /**
-   * Insert or update history record
-   */
-  async upsertRecord(record: HistoryRecordDto): Promise<void> {
-    try {
-      const store = await this.ensureStore();
-      const profileHash = `${record.type}-${record.hash}`;
-      const valueBucket: relationalStore.ValuesBucket = {
-        profileHash: profileHash,
-        type: record.type,
-        text: record.text || '',
-        createTime: record.createTime || new Date().toISOString(),
-        lastModified: record.lastModified || new Date().toISOString(),
-        lastAccessed: record.lastAccessed || new Date().toISOString(),
-        starred: record.starred ? 1 : 0,
-        pinned: record.pinned ? 1 : 0,
-        size: record.size || 0,
-        hasData: record.hasData ? 1 : 0,
-        version: record.version || 0,
-        isDeleted: record.isDeleted ? 1 : 0
-      };
-
-      await store.insert(this.TABLE_NAME, valueBucket, 
-        relationalStore.ConflictResolution.ON_CONFLICT_REPLACE);
-    } catch (error) {
-      console.error('[HistoryStorage] upsertRecord error:', JSON.stringify(error));
-      throw error instanceof Error ? error : new Error(String(error));
-    }
+  async upsertRecord(scope: string, record: HistoryRecordDto): Promise<void> {
+    const store = await this.ensureStore();
+    const valueBucket: relationalStore.ValuesBucket = {
+      scope: scope,
+      profileHash: `${record.type}-${record.hash}`,
+      type: record.type,
+      text: record.text || '',
+      createTime: record.createTime || new Date().toISOString(),
+      lastModified: record.lastModified || new Date().toISOString(),
+      lastAccessed: record.lastAccessed || new Date().toISOString(),
+      starred: record.starred ? 1 : 0,
+      pinned: record.pinned ? 1 : 0,
+      size: record.size || 0,
+      hasData: record.hasData ? 1 : 0,
+      version: record.version || 0,
+      isDeleted: record.isDeleted ? 1 : 0
+    };
+    await store.insert(
+      this.TABLE_NAME,
+      valueBucket,
+      relationalStore.ConflictResolution.ON_CONFLICT_REPLACE
+    );
   }
 
-  /**
-   * Query history records
-   */
-  async queryRecords(limit: number = 50, offset: number = 0): Promise<HistoryRecordDto[]> {
+  async queryRecords(scope: string, limit: number = 50, offset: number = 0): Promise<HistoryRecordDto[]> {
     try {
       const store = await this.ensureStore();
       const predicates = new relationalStore.RdbPredicates(this.TABLE_NAME);
+      predicates.equalTo('scope', scope);
       predicates.equalTo('isDeleted', 0);
       predicates.orderByDesc('lastAccessed');
       predicates.limitAs(limit);
@@ -141,15 +128,12 @@ export class HistoryStorageService {
 
       const resultSet = await store.query(predicates);
       const records: HistoryRecordDto[] = [];
-
       try {
         while (resultSet.goToNextRow()) {
           const profileHash = resultSet.getString(resultSet.getColumnIndex('profileHash'));
           const hashParts = profileHash.split('-');
-          const hash = hashParts.slice(1).join('-');
-
           records.push({
-            hash: hash,
+            hash: hashParts.slice(1).join('-'),
             type: resultSet.getString(resultSet.getColumnIndex('type')) as 'Text' | 'Image' | 'File',
             text: resultSet.getString(resultSet.getColumnIndex('text')),
             createTime: resultSet.getString(resultSet.getColumnIndex('createTime')),
@@ -160,7 +144,7 @@ export class HistoryStorageService {
             size: resultSet.getLong(resultSet.getColumnIndex('size')),
             hasData: resultSet.getLong(resultSet.getColumnIndex('hasData')) === 1,
             version: resultSet.getLong(resultSet.getColumnIndex('version')),
-            isDeleted: resultSet.getLong(resultSet.getColumnIndex('isDeleted')) === 1
+            isDeleted: false
           });
         }
       } finally {
@@ -173,31 +157,18 @@ export class HistoryStorageService {
     }
   }
 
-  /**
-   * Delete record
-   */
-  async deleteRecord(profileHash: string): Promise<void> {
-    try {
-      const store = await this.ensureStore();
-      const predicates = new relationalStore.RdbPredicates(this.TABLE_NAME);
-      predicates.equalTo('profileHash', profileHash);
-      await store.delete(predicates);
-    } catch (error) {
-      console.error('[HistoryStorage] deleteRecord error:', JSON.stringify(error));
-      throw error instanceof Error ? error : new Error(String(error));
-    }
+  async deleteRecord(scope: string, profileHash: string): Promise<void> {
+    const store = await this.ensureStore();
+    const predicates = new relationalStore.RdbPredicates(this.TABLE_NAME);
+    predicates.equalTo('scope', scope);
+    predicates.equalTo('profileHash', profileHash);
+    await store.delete(predicates);
   }
 
-  /**
-   * Clear all records
-   */
-  async clearAll(): Promise<void> {
-    try {
-      const store = await this.ensureStore();
-      await store.executeSql(`DELETE FROM ${this.TABLE_NAME}`);
-    } catch (error) {
-      console.error('[HistoryStorage] clearAll error:', JSON.stringify(error));
-      throw error instanceof Error ? error : new Error(String(error));
-    }
+  async clearAll(scope: string): Promise<void> {
+    const store = await this.ensureStore();
+    const predicates = new relationalStore.RdbPredicates(this.TABLE_NAME);
+    predicates.equalTo('scope', scope);
+    await store.delete(predicates);
   }
 }

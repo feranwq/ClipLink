@@ -25,6 +25,30 @@ export class ImageUtil {
     }
   }
 
+  static async encodePixelMapAsPng(pixelMap: image.PixelMap): Promise<ArrayBuffer> {
+    const packer = image.createImagePacker();
+    try {
+      return await packer.packToData(pixelMap, {
+        format: 'image/png',
+        quality: 100
+      });
+    } finally {
+      await packer.release();
+    }
+  }
+
+  static createPngFileName(): string {
+    const now = new Date();
+    const timestamp =
+      `${now.getFullYear()}` +
+      `${(now.getMonth() + 1).toString().padStart(2, '0')}` +
+      `${now.getDate().toString().padStart(2, '0')}` +
+      `_${now.getHours().toString().padStart(2, '0')}` +
+      `${now.getMinutes().toString().padStart(2, '0')}` +
+      `${now.getSeconds().toString().padStart(2, '0')}`;
+    return `Image_${timestamp}.png`;
+  }
+
   static async saveBufferToDownloadFile(
     buffer: ArrayBuffer,
     baseName: string,
@@ -49,14 +73,14 @@ export class ImageUtil {
 
   private static async resolveDownloadDirectory(): Promise<string> {
     const context = ImageUtil.getAbilityContext();
-    const fallbackDirectory = `${context.filesDir}/downloads/SyncClipboard`;
+    const fallbackDirectory = `${context.filesDir}/downloads/EasyLink`;
     try {
       const hasPermission = await ImageUtil.ensureDownloadPermission();
       if (!hasPermission) {
         return fallbackDirectory;
       }
       const publicDownloadDirectory = Environment.getUserDownloadDir();
-      return `${publicDownloadDirectory}/SyncClipboard`;
+      return `${publicDownloadDirectory}/EasyLink`;
     } catch (error) {
       console.error('[ImageUtil] resolveDownloadDirectory error:', JSON.stringify(error));
       return fallbackDirectory;

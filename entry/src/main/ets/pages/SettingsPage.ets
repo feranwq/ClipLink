@@ -1,14 +1,17 @@
 import { ConfigService } from '../services/ConfigService';
-import { AppConfig, ServerConfig } from '../types/ApiTypes';
+import { AppConfig } from '../types/ApiTypes';
 import { ConfigurationConstant } from '@kit.AbilityKit';
 import { ThemeUtil, ThemePalette } from '../utils/ThemeUtil';
 import { getActionButtonSpec, getSettingsSectionSpecs } from '../utils/PageScaffoldUtil';
+import { EasyLinkService } from '../services/EasyLinkService';
 
 @Component
 export default struct SettingsPage {
   @State serverUrl: string = '';
-  @State username: string = '';
-  @State password: string = '';
+  @State apiKey: string = '';
+  @State resolvedUserId: string = '';
+  @State resolvedChannelId: string = '';
+  @State resolvedPlan: string = '';
   @State pollingInterval: number = 5;
   @State theme: string = 'auto';
   @State preferPureBlackInDark: boolean = false;
@@ -47,8 +50,10 @@ export default struct SettingsPage {
   private loadConfig() {
     const config = this.configService.getConfig();
     this.serverUrl = config.server.url;
-    this.username = config.server.username || '';
-    this.password = config.server.password || '';
+    this.apiKey = config.server.apiKey;
+    this.resolvedUserId = config.server.resolvedUserId || '';
+    this.resolvedChannelId = config.server.resolvedChannelId || '';
+    this.resolvedPlan = config.server.plan || '';
     this.pollingInterval = config.pollingInterval;
     this.theme = config.theme;
     this.preferPureBlackInDark = config.preferPureBlackInDark;
@@ -83,6 +88,7 @@ export default struct SettingsPage {
       const currentConfig = this.configService.getConfig();
       await this.configService.saveConfig({
         server: currentConfig.server,
+        clientDeviceId: currentConfig.clientDeviceId,
         pollingInterval: currentConfig.pollingInterval,
         theme: selectedTheme as 'light' | 'dark' | 'auto',
         preferPureBlackInDark: this.preferPureBlackInDark,
@@ -109,6 +115,7 @@ export default struct SettingsPage {
       const currentConfig = this.configService.getConfig();
       await this.configService.saveConfig({
         server: currentConfig.server,
+        clientDeviceId: currentConfig.clientDeviceId,
         pollingInterval: currentConfig.pollingInterval,
         theme: this.theme as 'light' | 'dark' | 'auto',
         preferPureBlackInDark: isOn,
@@ -124,13 +131,31 @@ export default struct SettingsPage {
 
   private async handleSave() {
     try {
+      const serverUrl = this.serverUrl.trim().replace(/\/+$/, '');
+      const apiKey = this.apiKey.trim();
+      if (!serverUrl) {
+        throw new Error('Server URL is required');
+      }
+      if (!apiKey) {
+        throw new Error('API Key is required');
+      }
+
+      this.saveStatus = 'Verifying EasyLink account...';
+      const usage = await new EasyLinkService(serverUrl, apiKey).getAccountUsage();
+      if (!usage.userId || !usage.channelId) {
+        throw new Error('Server did not return a channel identity');
+      }
+
+      const currentConfig = this.configService.getConfig();
       const config: AppConfig = {
         server: {
-          type: 'syncclipboard',
-          url: this.serverUrl,
-          username: this.username,
-          password: this.password
+          url: serverUrl,
+          apiKey: apiKey,
+          resolvedUserId: usage.userId,
+          resolvedChannelId: usage.channelId,
+          plan: usage.plan || ''
         },
+        clientDeviceId: currentConfig.clientDeviceId,
         pollingInterval: this.pollingInterval,
         theme: this.theme as 'light' | 'dark' | 'auto',
         preferPureBlackInDark: this.preferPureBlackInDark,
@@ -140,12 +165,16 @@ export default struct SettingsPage {
       await this.configService.saveConfig(config);
       this.appTheme = config.theme;
       this.storedPureBlackPreference = config.preferPureBlackInDark;
+      this.resolvedUserId = usage.userId;
+      this.resolvedChannelId = usage.channelId;
+      this.resolvedPlan = usage.plan || '';
       await ThemeUtil.applyTheme(config.theme, this.systemColorMode, config.preferPureBlackInDark);
-      this.saveStatus = 'Saved successfully';
+      this.saveStatus = 'Connected to EasyLink';
       this.resetSaveStatusLater();
     } catch (error) {
       console.error('[SettingsPage] handleSave error:', JSON.stringify(error));
-      this.saveStatus = 'Save failed';
+      const message = error instanceof Error ? error.message : String(error);
+      this.saveStatus = `Connection failed: ${message || 'Unknown error'}`;
     }
   }
 
@@ -226,45 +255,51 @@ export default struct SettingsPage {
                 .borderRadius(12)
                 .onChange((value: string) => {
                   this.serverUrl = value;
+                  this.resolvedUserId = '';
+                  this.resolvedChannelId = '';
+                  this.resolvedPlan = '';
                 })
             }
 
             Column({ space: 6 }) {
-              Text('Username')
+              Text('API Key')
                 .fontSize($r('sys.float.Body_M'))
                 .fontColor(this.getPalette().textSecondary)
                 .alignSelf(ItemAlign.Start)
-              TextInput({ text: this.username })
+              TextInput({ text: this.apiKey })
                 .width('100%')
                 .height(44)
-                .backgroundColor(this.getPalette().inputBackground)
-                .fontColor(this.getPalette().textPrimary)
-                .borderRadius(12)
-                .onChange((value: string) => {
-                  this.username = value;
-                })
-            }
-
-            Column({ space: 6 }) {
-              Text('Password')
-                .fontSize($r('sys.float.Body_M'))
-                .fontColor(this.getPalette().textSecondary)
-                .alignSelf(ItemAlign.Start)
-              TextInput({ text: this.password })
-                .width('100%')
                 .type(InputType.Password)
-                .height(44)
                 .backgroundColor(this.getPalette().inputBackground)
                 .fontColor(this.getPalette().textPrimary)
                 .borderRadius(12)
                 .onChange((value: string) => {
-                  this.password = value;
+                  this.apiKey = value;
+                  this.resolvedUserId = '';
+                  this.resolvedChannelId = '';
+                  this.resolvedPlan = '';
                 })
+            }
+
+            if (this.resolvedChannelId) {
+              Column({ space: 4 }) {
+                Text(`Channel: ${this.resolvedChannelId}`)
+                  .fontSize($r('sys.float.Body_S'))
+                  .fontColor(this.getPalette().textPrimary)
+                Text(`User: ${this.resolvedUserId}${this.resolvedPlan ? ` · Plan: ${this.resolvedPlan}` : ''}`)
+                  .fontSize($r('sys.float.Caption_M'))
+                  .fontColor(this.getPalette().textSecondary)
+              }
+              .width('100%')
+              .alignItems(HorizontalAlign.Start)
+              .padding($r('sys.float.padding_level4'))
+              .backgroundColor(this.getPalette().elevatedBackground)
+              .borderRadius(12)
             }
           }
           .width('100%')
 
-          Button('Save Connection', {
+          Button('Verify & Save', {
             type: ButtonType.Capsule,
             buttonStyle: ButtonStyleMode.NORMAL,
             controlSize: getActionButtonSpec('settings-save').controlSize === 'small'

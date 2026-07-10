@@ -2,15 +2,15 @@
   "string": [
     {
       "name": "module_desc",
-      "value": "云剪入口模块"
+      "value": "EasyLink 入口模块"
     },
     {
       "name": "EntryAbility_desc",
-      "value": "云剪入口能力"
+      "value": "EasyLink 入口能力"
     },
     {
       "name": "EntryAbility_label",
-      "value": "云剪"
+      "value": "EasyLink"
     }
   ]
 }

@@ -2,129 +2,96 @@ import http from '@ohos.net.http';
 import { BusinessError } from '@kit.BasicServicesKit';
 import { MultipartField } from '../types/ApiTypes';
 
-/**
- * HTTP Client - simple wrapper for SyncClipboard API requests
- */
+export class HttpError extends Error {
+  readonly statusCode: number;
+  readonly responseBody: string;
+
+  constructor(statusCode: number, responseBody: string) {
+    super(`HTTP ${statusCode}${responseBody ? `: ${responseBody}` : ''}`);
+    this.name = 'HttpError';
+    this.statusCode = statusCode;
+    this.responseBody = responseBody;
+  }
+}
+
+/** HTTP wrapper for authenticated EasyLink APIs and unauthenticated presigned object URLs. */
 export class HttpClient {
   private baseUrl: string = '';
-  private username: string = '';
-  private password: string = '';
+  private apiKey: string = '';
 
-  constructor(baseUrl?: string, username?: string, password?: string) {
+  constructor(baseUrl?: string, apiKey?: string) {
     if (baseUrl) {
       this.setBaseUrl(baseUrl);
     }
-    if (username) {
-      this.username = username;
-    }
-    if (password) {
-      this.password = password;
+    if (apiKey) {
+      this.setApiKey(apiKey);
     }
   }
 
-  /**
-   * Set base URL
-   */
   setBaseUrl(url: string): void {
-    this.baseUrl = url.endsWith('/') ? url.slice(0, -1) : url;
+    this.baseUrl = url.trim().replace(/\/+$/, '');
   }
 
-  /**
-   * Set credentials
-   */
-  setCredentials(username: string, password: string): void {
-    this.username = username;
-    this.password = password;
-  }
-
-  /**
-   * Create authorization header
-   */
-  private getAuthHeader(): string {
-    if (this.username && this.password) {
-      const credentials = `${this.username}:${this.password}`;
-      const encoded = this.base64Encode(credentials);
-      return `Basic ${encoded}`;
-    }
-    return '';
-  }
-
-  /**
-   * Simple base64 encoding
-   */
-  private base64Encode(str: string): string {
-    const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
-    const bytes: number[] = this.stringToBytes(str);
-    let result = '';
-    for (let i = 0; i < bytes.length; i += 3) {
-      const a: number = bytes[i];
-      const hasB = i + 1 < bytes.length;
-      const hasC = i + 2 < bytes.length;
-      const b: number = hasB ? bytes[i + 1] : 0;
-      const c: number = hasC ? bytes[i + 2] : 0;
-      const bitmap = (a << 16) | (b << 8) | c;
-      result += chars.charAt((bitmap >> 18) & 63);
-      result += chars.charAt((bitmap >> 12) & 63);
-      result += hasB ? chars.charAt((bitmap >> 6) & 63) : '=';
-      result += hasC ? chars.charAt(bitmap & 63) : '=';
-    }
-    return result;
-  }
-
-  private stringToBytes(str: string): number[] {
-    const bytes: number[] = [];
-    for (let i = 0; i < str.length; i++) {
-      const code = str.charCodeAt(i);
-      if (code <= 0x7f) {
-        bytes.push(code);
-      } else if (code <= 0x7ff) {
-        bytes.push(0xc0 | (code >> 6));
-        bytes.push(0x80 | (code & 0x3f));
-      } else {
-        bytes.push(0xe0 | (code >> 12));
-        bytes.push(0x80 | ((code >> 6) & 0x3f));
-        bytes.push(0x80 | (code & 0x3f));
-      }
-    }
-    return bytes;
+  setApiKey(apiKey: string): void {
+    this.apiKey = apiKey.trim();
   }
 
   private parseJson<T>(json: string): T {
-    const parsed: T = JSON.parse(json) as T;
-    return parsed;
+    return JSON.parse(json) as T;
   }
 
-  private buildHeaders(contentType: string = 'application/json'): Record<string, string> {
-    const headers: Record<string, string> = {
-      'Content-Type': contentType
-    };
-
-    const auth = this.getAuthHeader();
-    if (auth) {
-      headers.Authorization = auth;
+  private buildHeaders(
+    contentType: string = 'application/json',
+    authenticated: boolean = true,
+    extraHeaders?: Record<string, string>
+  ): Record<string, string> {
+    const headers: Record<string, string> = {};
+    if (contentType) {
+      headers['Content-Type'] = contentType;
     }
-
+    if (authenticated && this.apiKey) {
+      headers.Authorization = `Bearer ${this.apiKey}`;
+    }
+    headers['User-Agent'] = 'EasyLink-HarmonyOS';
+    if (extraHeaders) {
+      Object.keys(extraHeaders).forEach((key: string): void => {
+        headers[key] = extraHeaders[key];
+      });
+    }
     return headers;
   }
 
-  private request(path: string, method: http.RequestMethod, body: string = '', contentType: string = 'application/json'): Promise<string> {
+  private resolveUrl(pathOrUrl: string): string {
+    if (pathOrUrl.startsWith('http://') || pathOrUrl.startsWith('https://')) {
+      return pathOrUrl;
+    }
+    const path = pathOrUrl.startsWith('/') ? pathOrUrl : `/${pathOrUrl}`;
+    return `${this.baseUrl}${path}`;
+  }
+
+  private request(
+    pathOrUrl: string,
+    method: http.RequestMethod,
+    body: string = '',
+    contentType: string = 'application/json',
+    authenticated: boolean = true,
+    extraHeaders?: Record<string, string>
+  ): Promise<string> {
     return new Promise((resolve, reject) => {
       const request = http.createHttp();
       const options: http.HttpRequestOptions = {
-        method,
-        header: this.buildHeaders(contentType),
+        method: method,
+        header: this.buildHeaders(contentType, authenticated, extraHeaders),
         readTimeout: 30000,
         connectTimeout: 30000,
         expectDataType: http.HttpDataType.STRING
       };
-
       if (body.length > 0) {
         options.extraData = body;
       }
 
-      request.request(`${this.baseUrl}${path}`, options, (err: BusinessError, data: http.HttpResponse) => {
+      request.request(this.resolveUrl(pathOrUrl), options, (err: BusinessError, data: http.HttpResponse) => {
         request.destroy();
-
         if (err) {
           reject(new Error(`REQUEST_${err.code}`));
           return;
@@ -132,39 +99,39 @@ export class HttpClient {
 
         const resultText = typeof data.result === 'string' ? data.result : JSON.stringify(data.result ?? '');
         if (data.responseCode < 200 || data.responseCode > 299) {
-          reject(new Error(`HTTP ${data.responseCode}: ${resultText}`));
+          reject(new HttpError(data.responseCode, resultText));
           return;
         }
-
         resolve(resultText);
       });
     });
   }
 
-  private requestArrayBuffer(path: string, method: http.RequestMethod): Promise<ArrayBuffer> {
+  private requestArrayBuffer(
+    pathOrUrl: string,
+    authenticated: boolean = true,
+    extraHeaders?: Record<string, string>
+  ): Promise<ArrayBuffer> {
     return new Promise((resolve, reject) => {
       const request = http.createHttp();
       const options: http.HttpRequestOptions = {
-        method,
-        header: this.buildHeaders(''),
-        readTimeout: 30000,
+        method: http.RequestMethod.GET,
+        header: this.buildHeaders('', authenticated, extraHeaders),
+        readTimeout: 60000,
         connectTimeout: 30000,
         expectDataType: http.HttpDataType.ARRAY_BUFFER
       };
 
-      request.request(`${this.baseUrl}${path}`, options, (err: BusinessError, data: http.HttpResponse) => {
+      request.request(this.resolveUrl(pathOrUrl), options, (err: BusinessError, data: http.HttpResponse) => {
         request.destroy();
-
         if (err) {
           reject(new Error(`REQUEST_${err.code}`));
           return;
         }
-
         if (data.responseCode < 200 || data.responseCode > 299) {
-          reject(new Error(`HTTP ${data.responseCode}`));
+          reject(new HttpError(data.responseCode, ''));
           return;
         }
-
         if (data.result instanceof ArrayBuffer) {
           resolve(data.result);
           return;
@@ -174,12 +141,42 @@ export class HttpClient {
     });
   }
 
-  /**
-   * GET request
-   */
+  private requestArrayBufferUpload(
+    pathOrUrl: string,
+    dataBuffer: ArrayBuffer,
+    contentType: string,
+    authenticated: boolean,
+    extraHeaders?: Record<string, string>
+  ): Promise<void> {
+    return new Promise((resolve, reject) => {
+      const request = http.createHttp();
+      const options: http.HttpRequestOptions = {
+        method: http.RequestMethod.PUT,
+        header: this.buildHeaders(contentType, authenticated, extraHeaders),
+        readTimeout: 60000,
+        connectTimeout: 30000,
+        expectDataType: http.HttpDataType.STRING,
+        extraData: dataBuffer
+      };
+
+      request.request(this.resolveUrl(pathOrUrl), options, (err: BusinessError, response: http.HttpResponse) => {
+        request.destroy();
+        if (err) {
+          reject(new Error(`REQUEST_${err.code}`));
+          return;
+        }
+        const body = typeof response.result === 'string' ? response.result : '';
+        if (response.responseCode < 200 || response.responseCode > 299) {
+          reject(new HttpError(response.responseCode, body));
+          return;
+        }
+        resolve();
+      });
+    });
+  }
+
   async get<T>(path: string): Promise<T> {
-    console.info(`[HttpClient] GET ${this.baseUrl}${path}`);
-    const resultText = await this.request(path, http.RequestMethod.GET);
+    const resultText = await this.request(path, http.RequestMethod.GET, '', '');
     return this.parseJson<T>(resultText);
   }
 
@@ -188,28 +185,37 @@ export class HttpClient {
   }
 
   async getArrayBuffer(path: string): Promise<ArrayBuffer> {
-    return await this.requestArrayBuffer(path, http.RequestMethod.GET);
+    return await this.requestArrayBuffer(path, true);
   }
 
-  /**
-   * PUT request
-   */
+  async getExternalArrayBuffer(url: string, headers?: Record<string, string>): Promise<ArrayBuffer> {
+    return await this.requestArrayBuffer(url, false, headers);
+  }
+
   async put(path: string, data: object): Promise<void> {
-    console.info(`[HttpClient] PUT ${this.baseUrl}${path}`);
     await this.request(path, http.RequestMethod.PUT, JSON.stringify(data));
   }
 
-  /**
-   * POST request
-   */
+  async putArrayBuffer(path: string, data: ArrayBuffer, contentType: string): Promise<void> {
+    await this.requestArrayBufferUpload(path, data, contentType, true);
+  }
+
+  async putExternalArrayBuffer(
+    url: string,
+    data: ArrayBuffer,
+    contentType: string,
+    headers?: Record<string, string>
+  ): Promise<void> {
+    await this.requestArrayBufferUpload(url, data, contentType, false, headers);
+  }
+
   async post<T>(path: string, data: object): Promise<T> {
-    console.info(`[HttpClient] POST ${this.baseUrl}${path}`);
     const resultText = await this.request(path, http.RequestMethod.POST, JSON.stringify(data));
     return this.parseJson<T>(resultText);
   }
 
   async postMultipart<T>(path: string, fields: MultipartField[]): Promise<T> {
-    const boundary = `----SyncClipboard${Date.now()}${Math.random().toString(16).slice(2)}`;
+    const boundary = `----EasyLink${Date.now()}${Math.random().toString(16).slice(2)}`;
     const body = this.buildMultipartBody(boundary, fields);
     const resultText = await this.request(
       path,
@@ -217,10 +223,7 @@ export class HttpClient {
       body,
       `multipart/form-data; boundary=${boundary}`
     );
-    if (!resultText) {
-      return this.parseJson<T>('null');
-    }
-    return this.parseJson<T>(resultText);
+    return this.parseJson<T>(resultText || 'null');
   }
 
   private buildMultipartBody(boundary: string, fields: MultipartField[]): string {

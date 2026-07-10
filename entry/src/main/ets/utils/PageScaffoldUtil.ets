@@ -90,9 +90,9 @@ export function getSettingsSectionSpecs(): SettingsSectionSpec[] {
   return [
     {
       key: 'server',
-      title: 'Server Connection',
-      description: 'Keep the endpoint and credentials together in one compact card.',
-      rowCount: 3
+      title: 'EasyLink Connection',
+      description: 'Connect with an EasyLink server URL and channel-bound API Key.',
+      rowCount: 2
     },
     {
       key: 'preferences',

@@ -1,5 +1,5 @@
 import { ClipboardUtil } from '../utils/ClipboardUtil';
-import { SyncClipboardService } from '../services/SyncClipboardService';
+import { EasyLinkService } from '../services/EasyLinkService';
 import { ConfigService } from '../services/ConfigService';
 import { PollingController } from '../services/PollingController';
 import { ConfigurationConstant } from '@kit.AbilityKit';
@@ -41,6 +41,7 @@ export default struct HomePage {
   private historyStorageService: HistoryStorageService = HistoryStorageService.getInstance();
   private syncStatusTimer: number = -1;
   private initToken: number = 0;
+  private lastRemoteContentId: string = '';
   private readonly clipboardUpdateHandler = (): void => {
     void this.loadCurrentClipboard();
   };
@@ -96,12 +97,12 @@ export default struct HomePage {
     }, 2000);
   }
 
-  private createSyncService(): SyncClipboardService {
+  private createSyncService(): EasyLinkService {
     const config = ConfigService.getInstance().getConfig();
-    return new SyncClipboardService(
+    return new EasyLinkService(
       config.server.url,
-      config.server.username,
-      config.server.password
+      config.server.apiKey,
+      config.clientDeviceId
     );
   }
 
@@ -123,7 +124,7 @@ export default struct HomePage {
         return;
       }
       this.pollingController.start(config.pollingInterval, async () => {
-        await this.handleDownload();
+        await this.handleDownload(true);
       });
     }
   }
@@ -156,15 +157,38 @@ export default struct HomePage {
     this.syncStatus = 'Uploading...';
     try {
       const syncService = this.createSyncService();
-      const text = await ClipboardUtil.getClipboardText();
-      if (!text) {
-        const summary = await ClipboardUtil.getClipboardSummary();
-        throw new Error(summary === 'Empty clipboard' ? 'Clipboard is empty' : 'Current clipboard is not plain text');
+      const summary = await ClipboardUtil.getClipboardSummary();
+      if (summary === 'Empty clipboard') {
+        throw new Error('Clipboard is empty');
       }
-      await syncService.uploadTextContent(text);
+
+      if (summary.includes('[Image')) {
+        const pixelMap = await ClipboardUtil.getClipboardImage();
+        if (!pixelMap) {
+          throw new Error('Unable to read clipboard image');
+        }
+        try {
+          const data = await ImageUtil.encodePixelMapAsPng(pixelMap);
+          const profile = await syncService.uploadImageContent(
+            data,
+            ImageUtil.createPngFileName()
+          );
+          this.lastRemoteContentId = `${profile.type}-${profile.hash}`;
+        } finally {
+          void pixelMap.release();
+        }
+      } else {
+        const text = await ClipboardUtil.getClipboardText();
+        if (!text) {
+          throw new Error('Current clipboard is not supported text or image data');
+        }
+        const profile = await syncService.uploadTextContent(text);
+        this.lastRemoteContentId = `${profile.type}-${profile.hash}`;
+        this.currentText = text;
+      }
       await this.syncLatestHistoryFromServer();
       this.syncStatus = 'Upload Success';
-      this.currentText = text;
+      await this.loadCurrentClipboard();
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       console.error('[HomePage] handleUpload error:', JSON.stringify(error));
@@ -174,22 +198,52 @@ export default struct HomePage {
     this.resetSyncStatusLater();
   }
 
-  private async handleDownload() {
-    this.syncStatus = 'Downloading...';
+  private async handleDownload(isAutomatic: boolean = false) {
+    if (!isAutomatic) {
+      this.syncStatus = 'Downloading...';
+    }
     try {
       const syncService = this.createSyncService();
-      const text = await syncService.downloadTextContent();
-      await ClipboardUtil.setClipboardText(text);
+      const profile = await syncService.getProfile();
+      const remoteContentId = profile.contentId || `${profile.type}-${profile.hash}`;
+      if (isAutomatic && remoteContentId === this.lastRemoteContentId) {
+        return;
+      }
+
+      if (profile.type === 'Text') {
+        const text = profile.hasData
+          ? await syncService.downloadHistoryText(`Text-${profile.hash}`)
+          : profile.text;
+        await ClipboardUtil.setClipboardText(text);
+      } else if (profile.type === 'Image' && profile.hasData) {
+        const binary = await syncService.downloadHistoryBinary(`Image-${profile.hash}`);
+        const pixelMap = await ImageUtil.createPixelMapFromBuffer(binary);
+        try {
+          await ClipboardUtil.setClipboardImage(pixelMap);
+        } finally {
+          void pixelMap.release();
+        }
+      } else {
+        throw new Error(`Clipboard type ${profile.type} is not supported on HarmonyOS yet`);
+      }
+
+      this.lastRemoteContentId = remoteContentId;
       await this.syncLatestHistoryFromServer();
-      this.currentText = text || 'Empty clipboard';
-      this.syncStatus = 'Download Success';
+      await this.loadCurrentClipboard();
+      if (!isAutomatic) {
+        this.syncStatus = 'Download Success';
+      }
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       console.error('[HomePage] handleDownload error:', JSON.stringify(error));
-      this.syncStatus = `Download Error: ${message || 'Unknown'}`;
+      if (!isAutomatic) {
+        this.syncStatus = `Download Error: ${message || 'Unknown'}`;
+      }
     }
 
-    this.resetSyncStatusLater();
+    if (!isAutomatic) {
+      this.resetSyncStatusLater();
+    }
   }
 
   private togglePolling() {
@@ -200,7 +254,7 @@ export default struct HomePage {
     } else {
       const config = ConfigService.getInstance().getConfig();
       this.pollingController.start(config.pollingInterval, async () => {
-        await this.handleDownload();
+        await this.handleDownload(true);
       });
       this.isPolling = true;
       this.isPollingEnabled = true;
@@ -215,7 +269,10 @@ export default struct HomePage {
     try {
       const records = await this.createSyncService().queryHistoryPages(1);
       if (records.length > 0) {
-        await this.historyStorageService.upsertRecord(records[0]);
+        await this.historyStorageService.upsertRecord(
+          ConfigService.getInstance().getHistoryScope(),
+          records[0]
+        );
       }
     } catch (error) {
       console.error('[HomePage] syncLatestHistoryFromServer error:', JSON.stringify(error));
@@ -226,7 +283,10 @@ export default struct HomePage {
 
   private async loadLatestHistory(): Promise<void> {
     try {
-      const records = await this.historyStorageService.queryRecords(1);
+      const records = await this.historyStorageService.queryRecords(
+        ConfigService.getInstance().getHistoryScope(),
+        1
+      );
       const nextRecord = records.length > 0 ? records[0] : undefined;
       const previousPixelMap = this.latestHistoryItem?.previewPixelMap;
       if (!nextRecord) {
@@ -261,11 +321,6 @@ export default struct HomePage {
         nextItem.previewPixelMap = previousPixelMap;
       } else if (previousPixelMap) {
         void previousPixelMap.release();
-      }
-
-      if (nextItem.type === 'Image' && nextItem.hasData && !nextItem.previewPixelMap) {
-        const buffer = await this.createSyncService().downloadHistoryBinary(`Image-${nextItem.hash}`);
-        nextItem.previewPixelMap = await ImageUtil.createPixelMapFromBuffer(buffer);
       }
 
       this.latestHistoryItem = nextItem;

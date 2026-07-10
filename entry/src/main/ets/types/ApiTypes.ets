@@ -5,21 +5,20 @@ export interface MultipartField {
   value: string;
 }
 
-/**
- * Profile DTO - matches SyncClipboard server format
- */
+/** Current clipboard DTO returned by EasyLink's compatibility endpoint. */
 export interface ProfileDto {
   type: ClipboardContentType;
-  hash?: string;
+  hash: string;
+  contentId?: string;
+  serverRevision?: number;
+  sourceDeviceId?: string;
+  updatedAt?: string;
   text: string;
   hasData: boolean;
   dataName?: string;
-  size?: number;
+  size: number;
 }
 
-/**
- * History Record DTO - matches /api/history format
- */
 export interface HistoryRecordDto {
   hash: string;
   type: 'Text' | 'Image' | 'File';
@@ -35,47 +34,94 @@ export interface HistoryRecordDto {
   isDeleted?: boolean;
 }
 
-/**
- * History Query Parameters
- */
 export interface HistoryQueryParams {
   page?: number;
   before?: string;
   after?: string;
   modifiedAfter?: string;
-  types?: number;
+  types?: string;
   searchText?: string;
   starred?: boolean;
+  sortByLastAccessed?: boolean;
 }
 
-/**
- * Clipboard Content - internal representation
- */
-export interface ClipboardContent {
-  type: ClipboardContentType;
-  text?: string;
-  profileHash?: string;
-  timestamp?: number;
-  hasData?: boolean;
+export interface AccountUsageDto {
+  generatedAt: string;
+  userId: string;
+  channelId: string;
+  aggregatedByUser: boolean;
+  plan?: string;
+  entitlementVersion?: string;
+  summary?: UsageSummaryDto;
+  quota?: UsageQuotaDto;
+}
+
+export interface UsageSummaryDto {
+  deviceCount: number;
+  uploadCountToday: number;
+  downloadCountToday: number;
+  storageBytes: number;
+  uploadBytesToday: number;
+  downloadBytesToday: number;
+  trafficBytesToday: number;
+}
+
+export interface UsageQuotaDto {
+  storageBytesLimit?: number;
+  storageBytesRemaining?: number;
+  dailyUploadBytesLimit?: number;
+  dailyUploadBytesRemaining?: number;
+}
+
+export interface ObjectStorageUploadTicketDto {
+  directUploadEnabled: boolean;
+  objectKey?: string;
+  uploadUrl?: string;
+  method?: string;
+  headers?: Record<string, string>;
+  expiresAt?: string;
+}
+
+export interface ObjectStorageUploadTicketRequest {
+  fileName: string;
+  contentType: string;
+  contentLength: number;
+  sha256?: string;
+}
+
+export interface ObjectStorageUploadCompleteRequest {
+  objectKey: string;
+  contentLength: number;
+  sha256?: string;
+}
+
+export interface ObjectStorageDownloadTicketDto {
+  directDownloadEnabled: boolean;
+  objectKey?: string;
+  downloadUrl?: string;
+  method?: string;
+  headers?: Record<string, string>;
+  expiresAt?: string;
+  proxyAllowed?: boolean;
+}
+
+export interface ObjectStorageDownloadTicketRequest {
   fileName?: string;
-  fileSize?: number;
+  profileId?: string;
+  objectKey?: string;
 }
 
-/**
- * Server Config
- */
 export interface ServerConfig {
-  type: 'syncclipboard' | 'webdav';
   url: string;
-  username?: string;
-  password?: string;
+  apiKey: string;
+  resolvedUserId?: string;
+  resolvedChannelId?: string;
+  plan?: string;
 }
 
-/**
- * App Config
- */
 export interface AppConfig {
   server: ServerConfig;
+  clientDeviceId: string;
   pollingInterval: number;
   theme: 'light' | 'dark' | 'auto';
   preferPureBlackInDark: boolean;

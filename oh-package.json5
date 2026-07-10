@@ -1,6 +1,6 @@
 {
   "modelVersion": "5.0.0",
-  "description": "SyncClipboard HarmonyOS Client",
+  "description": "EasyLink HarmonyOS Client",
   "dependencies": {},
   "devDependencies": {
     "@ohos/hypium": "1.0.21"

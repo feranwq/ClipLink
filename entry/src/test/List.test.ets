@@ -35,7 +35,8 @@ export default function testsuite() {
     it('defines the settings page as two grouped sections', 0, () => {
       const sections = getSettingsSectionSpecs();
       expect(sections.length).assertEqual(2);
-      expect(sections[0].title).assertEqual('Server Connection');
+      expect(sections[0].title).assertEqual('EasyLink Connection');
+      expect(sections[0].rowCount).assertEqual(2);
       expect(sections[1].rowCount).assertEqual(4);
     });
 

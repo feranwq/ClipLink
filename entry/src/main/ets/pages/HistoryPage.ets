@@ -1,6 +1,6 @@
 import { HistoryRecordDto } from '../types/ApiTypes';
 import { HistoryStorageService } from '../services/HistoryStorageService';
-import { SyncClipboardService } from '../services/SyncClipboardService';
+import { EasyLinkService } from '../services/EasyLinkService';
 import { ConfigService } from '../services/ConfigService';
 import { ClipboardUtil } from '../utils/ClipboardUtil';
 import { ConfigurationConstant } from '@kit.AbilityKit';
@@ -14,7 +14,6 @@ interface HistoryViewItem extends HistoryRecordDto {
 }
 
 const PAGE_SIZE = 30;
-const PREVIEW_CONCURRENCY = 3;
 
 @Component
 export default struct HistoryPage {
@@ -62,12 +61,12 @@ export default struct HistoryPage {
     void this.refresh();
   }
 
-  private createSyncService(): SyncClipboardService {
+  private createSyncService(): EasyLinkService {
     const config = ConfigService.getInstance().getConfig();
-    return new SyncClipboardService(
+    return new EasyLinkService(
       config.server.url,
-      config.server.username,
-      config.server.password
+      config.server.apiKey,
+      config.clientDeviceId
     );
   }
 
@@ -89,27 +88,26 @@ export default struct HistoryPage {
 
     try {
       const syncService = this.createSyncService();
+      const scope = ConfigService.getInstance().getHistoryScope();
 
       // 1. Local first for instant UI
-      const localRecords = await this.storageService.queryRecords(PAGE_SIZE, 0);
+      const localRecords = await this.storageService.queryRecords(scope, PAGE_SIZE, 0);
       if (seq !== this.loadSeq) return;
       this.setHistoryRecords(localRecords, false);
-      void this.loadImagePreviews(syncService, seq);
 
       // 2. Server first page
       const serverRecords = await syncService.queryHistoryPage(1);
       if (seq !== this.loadSeq) return;
 
       for (const record of serverRecords) {
-        await this.storageService.upsertRecord(record);
+        await this.storageService.upsertRecord(scope, record);
       }
       if (seq !== this.loadSeq) return;
 
-      const merged = await this.storageService.queryRecords(PAGE_SIZE, 0);
+      const merged = await this.storageService.queryRecords(scope, PAGE_SIZE, 0);
       if (seq !== this.loadSeq) return;
       this.setHistoryRecords(merged, false);
       this.hasMore = serverRecords.length >= PAGE_SIZE || merged.length >= PAGE_SIZE;
-      void this.loadImagePreviews(syncService, seq);
     } catch (error) {
       console.error('[HistoryPage] refresh error:', JSON.stringify(error));
     } finally {
@@ -130,17 +128,19 @@ export default struct HistoryPage {
 
     try {
       const syncService = this.createSyncService();
+      const scope = ConfigService.getInstance().getHistoryScope();
       const serverRecords = await syncService.queryHistoryPage(nextPage);
       if (seq !== this.loadSeq) return;
 
       if (serverRecords.length > 0) {
         for (const record of serverRecords) {
-          await this.storageService.upsertRecord(record);
+          await this.storageService.upsertRecord(scope, record);
         }
       }
       if (seq !== this.loadSeq) return;
 
       const localPage = await this.storageService.queryRecords(
+        scope,
         PAGE_SIZE,
         this.historyList.length
       );
@@ -154,7 +154,6 @@ export default struct HistoryPage {
         if (serverRecords.length < PAGE_SIZE && localPage.length < PAGE_SIZE) {
           this.hasMore = false;
         }
-        void this.loadImagePreviews(syncService, seq);
       }
     } catch (error) {
       console.error('[HistoryPage] loadMore error:', JSON.stringify(error));
@@ -233,40 +232,6 @@ export default struct HistoryPage {
     };
   }
 
-  private async loadImagePreviews(syncService: SyncClipboardService, seq: number): Promise<void> {
-    const pending: HistoryViewItem[] = this.historyList.filter((item: HistoryViewItem): boolean =>
-      item.type === 'Image' && !!item.hasData && !item.previewPixelMap
-    );
-    if (pending.length === 0) return;
-
-    let cursor = 0;
-    const worker = async (): Promise<void> => {
-      while (cursor < pending.length) {
-        if (seq !== this.loadSeq) return;
-        const item = pending[cursor++];
-        try {
-          const buffer = await syncService.downloadHistoryBinary(`${item.type}-${item.hash}`);
-          if (seq !== this.loadSeq) return;
-          const pixelMap = await ImageUtil.createPixelMapFromBuffer(buffer);
-          if (seq !== this.loadSeq) {
-            void pixelMap.release();
-            return;
-          }
-          this.applyPreview(item.type, item.hash, pixelMap);
-        } catch (error) {
-          console.error('[HistoryPage] loadImagePreviews error:', JSON.stringify(error));
-        }
-      }
-    };
-
-    const workerCount = Math.min(PREVIEW_CONCURRENCY, pending.length);
-    const workers: Promise<void>[] = [];
-    for (let i = 0; i < workerCount; i++) {
-      workers.push(worker());
-    }
-    await Promise.all(workers);
-  }
-
   private applyPreview(type: string, hash: string, pixelMap: image.PixelMap): void {
     const idx = this.historyList.findIndex((i: HistoryViewItem): boolean =>
       i.type === type && i.hash === hash
@@ -304,13 +269,16 @@ export default struct HistoryPage {
       }
 
       if (item.type === 'Image' && item.hasData) {
-        const binary = await this.createSyncService().downloadHistoryBinary(`Image-${item.hash}`);
-        const pixelMap = item.previewPixelMap ?? await ImageUtil.createPixelMapFromBuffer(binary);
+        let pixelMap = item.previewPixelMap;
+        if (!pixelMap) {
+          const binary = await this.createSyncService().downloadHistoryBinary(`Image-${item.hash}`);
+          pixelMap = await ImageUtil.createPixelMapFromBuffer(binary);
+        }
         await ClipboardUtil.setClipboardImage(pixelMap);
         const feedback = getHistoryActionFeedback('copy-image', true);
         this.showActionToast(feedback.message, feedback.duration);
         if (!item.previewPixelMap) {
-          void pixelMap.release();
+          this.applyPreview(item.type, item.hash, pixelMap);
         }
       }
     } catch (error) {
@@ -428,7 +396,7 @@ export default struct HistoryPage {
                         .borderRadius($r('sys.float.corner_radius_level6'))
                         .backgroundColor(this.getPalette().elevatedBackground)
                     } else {
-                      Text(item.hasData ? '[Image loading...]' : '[Image preview unavailable]')
+                      Text(item.hasData ? '[Tap to download image]' : '[Image preview unavailable]')
                         .fontSize($r('sys.float.Body_M'))
                         .fontColor(this.getPalette().textSecondary)
                         .width('100%')

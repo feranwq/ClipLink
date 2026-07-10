@@ -1,20 +1,21 @@
 import dataPreferences from '@ohos.data.preferences';
 import { AppConfig, ServerConfig } from '../types/ApiTypes';
 
-/**
- * Config Service - manages app configuration via Preferences
- */
+/** Persists the EasyLink endpoint, API key, and resolved logical channel identity. */
 export class ConfigService {
   private static instance: ConfigService;
   private preferences: dataPreferences.Preferences | null = null;
   private config: AppConfig;
   private loadingPromise: Promise<AppConfig> | null = null;
 
+  // Keep the old preferences file so existing ClipLink installs retain their URL and UI settings.
   private readonly PREFS_NAME = 'syncclipboard_config';
-  private readonly KEY_SERVER_TYPE = 'server_type';
   private readonly KEY_SERVER_URL = 'server_url';
-  private readonly KEY_USERNAME = 'username';
-  private readonly KEY_PASSWORD = 'password';
+  private readonly KEY_API_KEY = 'api_key';
+  private readonly KEY_RESOLVED_USER_ID = 'resolved_user_id';
+  private readonly KEY_RESOLVED_CHANNEL_ID = 'resolved_channel_id';
+  private readonly KEY_PLAN = 'resolved_plan';
+  private readonly KEY_CLIENT_DEVICE_ID = 'client_device_id';
   private readonly KEY_POLLING_INTERVAL = 'polling_interval';
   private readonly KEY_THEME = 'theme';
   private readonly KEY_PREFER_PURE_BLACK_IN_DARK = 'prefer_pure_black_in_dark';
@@ -34,16 +35,22 @@ export class ConfigService {
   private getDefaultConfig(): AppConfig {
     return {
       server: {
-        type: 'syncclipboard',
-        url: 'http://localhost:5033',
-        username: '',
-        password: ''
+        url: 'https://easylink.ntfy.top',
+        apiKey: '',
+        resolvedUserId: '',
+        resolvedChannelId: '',
+        plan: ''
       },
+      clientDeviceId: this.createClientDeviceId(),
       pollingInterval: 5,
       theme: 'auto',
       preferPureBlackInDark: false,
       maxHistorySize: 100
     };
+  }
+
+  private createClientDeviceId(): string {
+    return `harmony-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
   }
 
   private applyRuntimeConfig(config: AppConfig): void {
@@ -60,9 +67,6 @@ export class ConfigService {
     return context as Context;
   }
 
-  /**
-   * Load configuration from preferences
-   */
   async loadConfig(): Promise<AppConfig> {
     if (this.loadingPromise) {
       return this.loadingPromise;
@@ -79,16 +83,23 @@ export class ConfigService {
   private async loadConfigInternal(): Promise<AppConfig> {
     try {
       if (!this.preferences) {
-        this.preferences = await dataPreferences.getPreferences(
-          this.getAbilityContext(),
-          this.PREFS_NAME
-        );
+        this.preferences = await dataPreferences.getPreferences(this.getAbilityContext(), this.PREFS_NAME);
       }
 
-      const serverType = await this.preferences.get(this.KEY_SERVER_TYPE, 'syncclipboard') as string;
-      const serverUrl = await this.preferences.get(this.KEY_SERVER_URL, 'http://localhost:5033') as string;
-      const username = await this.preferences.get(this.KEY_USERNAME, '') as string;
-      const password = await this.preferences.get(this.KEY_PASSWORD, '') as string;
+      const serverUrl = await this.preferences.get(
+        this.KEY_SERVER_URL,
+        'https://easylink.ntfy.top'
+      ) as string;
+      const apiKey = await this.preferences.get(this.KEY_API_KEY, '') as string;
+      const resolvedUserId = await this.preferences.get(this.KEY_RESOLVED_USER_ID, '') as string;
+      const resolvedChannelId = await this.preferences.get(this.KEY_RESOLVED_CHANNEL_ID, '') as string;
+      const plan = await this.preferences.get(this.KEY_PLAN, '') as string;
+      let clientDeviceId = await this.preferences.get(this.KEY_CLIENT_DEVICE_ID, '') as string;
+      if (!clientDeviceId) {
+        clientDeviceId = this.createClientDeviceId();
+        await this.preferences.put(this.KEY_CLIENT_DEVICE_ID, clientDeviceId);
+        await this.preferences.flush();
+      }
       const pollingInterval = await this.preferences.get(this.KEY_POLLING_INTERVAL, 5) as number;
       const theme = await this.preferences.get(this.KEY_THEME, 'auto') as string;
       const preferPureBlackInDark = await this.preferences.get(
@@ -99,19 +110,19 @@ export class ConfigService {
 
       this.config = {
         server: {
-          type: serverType as 'syncclipboard' | 'webdav',
-          url: serverUrl,
-          username: username,
-          password: password
+          url: this.normalizeServerUrl(serverUrl),
+          apiKey: apiKey.trim(),
+          resolvedUserId: resolvedUserId.trim(),
+          resolvedChannelId: resolvedChannelId.trim(),
+          plan: plan.trim()
         },
+        clientDeviceId: clientDeviceId,
         pollingInterval: pollingInterval,
         theme: theme as 'light' | 'dark' | 'auto',
         preferPureBlackInDark: preferPureBlackInDark,
         maxHistorySize: historySize
       };
       this.applyRuntimeConfig(this.config);
-
-      console.info('[ConfigService] Config loaded:', JSON.stringify(this.config));
       return this.config;
     } catch (error) {
       console.error('[ConfigService] loadConfig error:', JSON.stringify(error));
@@ -120,50 +131,82 @@ export class ConfigService {
     }
   }
 
-  /**
-   * Save configuration to preferences
-   */
   async saveConfig(config: AppConfig): Promise<void> {
     try {
       if (!this.preferences) {
-        this.preferences = await dataPreferences.getPreferences(
-          this.getAbilityContext(),
-          this.PREFS_NAME
-        );
+        this.preferences = await dataPreferences.getPreferences(this.getAbilityContext(), this.PREFS_NAME);
       }
 
-      await this.preferences.put(this.KEY_SERVER_TYPE, config.server.type);
-      await this.preferences.put(this.KEY_SERVER_URL, config.server.url);
-      await this.preferences.put(this.KEY_USERNAME, config.server.username || '');
-      await this.preferences.put(this.KEY_PASSWORD, config.server.password || '');
-      await this.preferences.put(this.KEY_POLLING_INTERVAL, config.pollingInterval);
-      await this.preferences.put(this.KEY_THEME, config.theme);
-      await this.preferences.put(this.KEY_PREFER_PURE_BLACK_IN_DARK, config.preferPureBlackInDark);
-      await this.preferences.put(this.KEY_HISTORY_SIZE, config.maxHistorySize);
+      const normalized: AppConfig = {
+        server: {
+          url: this.normalizeServerUrl(config.server.url),
+          apiKey: config.server.apiKey.trim(),
+          resolvedUserId: config.server.resolvedUserId?.trim() || '',
+          resolvedChannelId: config.server.resolvedChannelId?.trim() || '',
+          plan: config.server.plan?.trim() || ''
+        },
+        clientDeviceId: config.clientDeviceId || this.createClientDeviceId(),
+        pollingInterval: config.pollingInterval,
+        theme: config.theme,
+        preferPureBlackInDark: config.preferPureBlackInDark,
+        maxHistorySize: config.maxHistorySize
+      };
 
+      await this.preferences.put(this.KEY_SERVER_URL, normalized.server.url);
+      await this.preferences.put(this.KEY_API_KEY, normalized.server.apiKey);
+      await this.preferences.put(this.KEY_RESOLVED_USER_ID, normalized.server.resolvedUserId || '');
+      await this.preferences.put(this.KEY_RESOLVED_CHANNEL_ID, normalized.server.resolvedChannelId || '');
+      await this.preferences.put(this.KEY_PLAN, normalized.server.plan || '');
+      await this.preferences.put(this.KEY_CLIENT_DEVICE_ID, normalized.clientDeviceId);
+      await this.preferences.put(this.KEY_POLLING_INTERVAL, normalized.pollingInterval);
+      await this.preferences.put(this.KEY_THEME, normalized.theme);
+      await this.preferences.put(this.KEY_PREFER_PURE_BLACK_IN_DARK, normalized.preferPureBlackInDark);
+      await this.preferences.put(this.KEY_HISTORY_SIZE, normalized.maxHistorySize);
       await this.preferences.flush();
 
-      this.config = config;
+      this.config = normalized;
       this.applyRuntimeConfig(this.config);
-      console.info('[ConfigService] Config saved');
     } catch (error) {
       console.error('[ConfigService] saveConfig error:', JSON.stringify(error));
       throw new Error('Failed to save config');
     }
   }
 
-  /**
-   * Get current configuration
-   */
   getConfig(): AppConfig {
     return this.config;
   }
 
-  /**
-   * Update server config
-   */
   async updateServerConfig(server: ServerConfig): Promise<void> {
-    this.config.server = server;
-    await this.saveConfig(this.config);
+    await this.saveConfig({
+      server: server,
+      clientDeviceId: this.config.clientDeviceId,
+      pollingInterval: this.config.pollingInterval,
+      theme: this.config.theme,
+      preferPureBlackInDark: this.config.preferPureBlackInDark,
+      maxHistorySize: this.config.maxHistorySize
+    });
+  }
+
+  getHistoryScope(): string {
+    const server = this.config.server;
+    const origin = this.normalizeServerUrl(server.url).toLowerCase();
+    if (server.resolvedUserId && server.resolvedChannelId) {
+      return `official|${origin}|${server.resolvedUserId}|${server.resolvedChannelId}`;
+    }
+    return `official-pending|${origin}|${this.fingerprint(server.apiKey)}`;
+  }
+
+  private normalizeServerUrl(value: string): string {
+    const trimmed = value.trim();
+    return (trimmed || 'https://easylink.ntfy.top').replace(/\/+$/, '');
+  }
+
+  private fingerprint(value: string): string {
+    let hash = 2166136261;
+    for (let i = 0; i < value.length; i++) {
+      hash ^= value.charCodeAt(i);
+      hash = Math.imul(hash, 16777619);
+    }
+    return (hash >>> 0).toString(16).padStart(8, '0');
   }
 }

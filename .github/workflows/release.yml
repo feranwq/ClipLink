@@ -38,7 +38,7 @@ jobs:
       - name: Upload HAP artifact
         uses: actions/upload-artifact@v4
         with:
-          name: syncclipboard-harmony-hap
+          name: easylink-harmony-hap
           path: ${{ steps.locate_hap.outputs.hap_path }}
           retention-days: 7
 
@@ -57,7 +57,7 @@ jobs:
       - name: Download HAP artifact
         uses: actions/download-artifact@v4
         with:
-          name: syncclipboard-harmony-hap
+          name: easylink-harmony-hap
           path: ./dist
 
       - name: Rename HAP for release
@@ -65,16 +65,16 @@ jobs:
         run: |
           TAG=${GITHUB_REF#refs/tags/}
           HAP_FILE=$(find ./dist -name "*.hap" | head -1)
-          NEW_NAME="syncclipboard-harmony-${TAG}.hap"
+          NEW_NAME="easylink-harmony-${TAG}.hap"
           mv "$HAP_FILE" "./dist/$NEW_NAME"
           echo "hap_name=$NEW_NAME" >> $GITHUB_OUTPUT
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          name: SyncClipboard Harmony ${{ github.ref_name }}
+          name: EasyLink HarmonyOS ${{ github.ref_name }}
           body: |
-            ## SyncClipboard HarmonyOS ${{ github.ref_name }}
+            ## EasyLink HarmonyOS ${{ github.ref_name }}
 
             ### ⚠️ 安装说明 / Installation Notice
 
@@ -94,7 +94,7 @@ jobs:
 
             ```bash
             # 连接设备后执行
-            hdc install syncclipboard-harmony-${{ github.ref_name }}.hap
+            hdc install easylink-harmony-${{ github.ref_name }}.hap
             ```
 
             需要在设备上启用 **USB 调试** 并安装 HarmonyOS SDK 中的 `hdc` 工具。
@@ -105,7 +105,7 @@ jobs:
 
             | 文件 | 说明 |
             |------|------|
-            | `syncclipboard-harmony-${{ github.ref_name }}.hap` | HarmonyOS 应用包（未签名） |
+            | `easylink-harmony-${{ github.ref_name }}.hap` | HarmonyOS 应用包（未签名） |
 
           files: ./dist/${{ steps.rename.outputs.hap_name }}
           draft: false

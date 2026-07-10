@@ -2,15 +2,15 @@
   "string": [
     {
       "name": "module_desc",
-      "value": "ClipLink entry module"
+      "value": "EasyLink entry module"
     },
     {
       "name": "EntryAbility_desc",
-      "value": "Entry ability for ClipLink"
+      "value": "Entry ability for EasyLink"
     },
     {
       "name": "EntryAbility_label",
-      "value": "ClipLink"
+      "value": "EasyLink"
     }
   ]
 }

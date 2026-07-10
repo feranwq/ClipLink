@@ -1,44 +1,64 @@
-# ClipLink / 云剪
+# EasyLink for HarmonyOS
 
-ClipLink（中文名：**云剪**）乃 **SyncClipboard 生态之 HarmonyOS 客户端实现**。  
-本项目专注于 HarmonyOS / ArkTS / Stage Model 端之体验与适配；**并非独立协议体系**。其剪贴板同步协议、服务器部署方式、主要接口约定，皆以主项目 **SyncClipboard** 为基础。
+这是 EasyLink 的 HarmonyOS / ArkTS / Stage Model 客户端。工程由 ClipLink 适配而来，现已使用本仓库当前的 EasyLink API Key、channel 作用域和对象存储传输协议，不再使用旧的 Basic Auth 配置模型。
 
-## 项目定位
+## 已适配能力
 
-- **主项目**：[`Jeric-X/SyncClipboard`](https://github.com/Jeric-X/SyncClipboard?tab=readme-ov-file)
-- **本项目**：HarmonyOS 客户端实现（ClipLink / 云剪）
-- **必要依赖**：如欲实际使用本客户端，须先部署或接入上游 `SyncClipboard` 服务器
+- 使用 `server URL + API Key` 连接 EasyLink
+- 通过 `GET /api/account/usage` 校验 API Key，并解析 `userId + channelId`
+- 当前剪贴板文本上传、下载
+- 当前剪贴板图片 PNG 编码、上传、下载
+- EasyLink 历史记录分页同步
+- 本地历史按 `server + userId + channelId` 隔离；同一 channel 的多把 Key 共用缓存
+- 图片历史按需下载：只有点击复制或保存时才下载二进制内容
+- 前台轮询自动同步；远端内容未变化时不会重复写入系统剪贴板
+- Light / Dark / Auto 主题与本地偏好持久化
 
-换言之：
+当前 HarmonyOS 客户端尚未实现文件/文件组剪贴板的上传与落盘；遇到这两种当前态时会给出明确提示。文本和图片是本次适配后完整支持的同步类型。
 
-- `SyncClipboard` 负责 **服务器、协议、跨平台生态**
-- `ClipLink` 负责 **HarmonyOS 客户端实现与交互适配**
+## 连接 EasyLink
 
-## 现有能力
+1. 在 EasyLink SaaS 或自部署账号系统中创建一把绑定到目标 channel 的 API Key。
+2. 打开 Settings。
+3. 填写 EasyLink Server URL。官方服务默认是 `https://easylink.ntfy.top`。
+4. 填写 API Key，点击 **Verify & Save**。
+5. 客户端会调用 `/api/account/usage` 验证凭据；验证成功后显示解析出的 User、Channel 和 Plan。
 
-- HarmonyOS 三页签结构：Home / History / Settings
-- 当前剪贴板预览（文字 / 图片）
-- 上传、下载、前台 Auto Sync
-- 历史记录同步、图片预览、点击复制、图片保存
-- 本地配置持久化
-- Light / Dark / Auto 主题
-- 中英文应用名显示：
-  - 中文设备：**云剪**
-  - 英文设备：**ClipLink**
+客户端使用：
 
-## 使用前提
+```http
+Authorization: Bearer <api-key>
+```
 
-本项目 **不能脱离上游主项目单独完成服务端能力**。  
-使用前，请先参考主项目 README 部署服务端：
+API Key 只发送给配置的 EasyLink Server；对象存储的预签名 URL 使用独立的无认证请求，不会携带 EasyLink Bearer Token。
 
-- 上游主项目：<https://github.com/Jeric-X/SyncClipboard?tab=readme-ov-file>
-- 其中服务器部署、Docker、配置说明，皆以主项目文档为准
+## EasyLink 接口
 
-建议阅读上游 README 中如下部分：
+客户端当前依赖以下服务端契约：
 
-1. **服务器**
-2. **客户端配置说明**
-3. **API**
+- `GET /api/account/usage`
+- `GET /SyncClipboard.json`
+- `PUT /SyncClipboard.json`
+- `POST /api/history/query`
+- `GET /api/history/{profileId}/data`
+- `POST /api/storage/upload-ticket`
+- `POST /api/storage/upload-complete`
+- `POST /api/storage/download-ticket`
+- `PUT /file/{fileName}`（服务端未启用对象直传时的兼容回退）
+
+`/SyncClipboard.json` 是 EasyLink 当前仍保留的兼容路由名称；认证、数据目录、历史与实时状态都由服务端按 `userId + channelId` 隔离。
+
+## 项目结构
+
+```text
+AppScope/                        应用级资源
+entry/src/main/ets/entryability  HarmonyOS 入口能力
+entry/src/main/ets/pages/        Home / History / Settings
+entry/src/main/ets/services/     EasyLink API、本地配置、历史缓存、轮询
+entry/src/main/ets/types/        EasyLink DTO
+entry/src/main/ets/utils/        主题、剪贴板、图片、哈希工具
+entry/src/main/resources/        模块资源与本地化文案
+```
 
 ## 构建与运行
 
@@ -48,85 +68,45 @@ ClipLink（中文名：**云剪**）乃 **SyncClipboard 生态之 HarmonyOS 客�
 - DevEco Studio 5.x
 - 已配置本地签名
 
-> `build-profile.json5` 已改为公开仓库安全模板；构建前请先替换为你本地的签名材料。
-
-### 本地私有签名配置
-
-- 提交到仓库的是：`build-profile.template.json5`
-- 你本地私有使用：`build-profile.local.json5`
-- 实际构建读取的：`build-profile.json5`（由脚本自动生成，已加入 `.gitignore`）
-
-首次配置可执行：
+提交到仓库的是安全模板 `build-profile.template.json5`。首次本地构建前：
 
 ```bash
 cp build-profile.template.json5 build-profile.local.json5
 ```
 
-然后把 `build-profile.local.json5` 改成你机器上的真实签名材料即可。  
-之后提交代码时，不再需要反复改回模板。
-
-### CLI
-
-推荐使用仓库内包装脚本，它会优先采用 `build-profile.local.json5`，否则回退到模板配置：
+将 `build-profile.local.json5` 替换为本机签名材料，然后运行：
 
 ```bash
 ./scripts/hvigorw-local.sh assembleHap --mode module -p module=entry@default -p product=default -p buildMode=debug
 ```
 
-### 安装与启动
+安装和启动：
 
 ```bash
 hdc install -r entry/build/default/outputs/default/entry-default-signed.hap
 hdc shell aa start -a EntryAbility -b com.xiebaiyuan.syncclipboard.harmony
 ```
 
-## 项目结构
+为了让已有 ClipLink 安装可以原位升级，本次适配保留原 bundle id `com.xiebaiyuan.syncclipboard.harmony`；应用显示名与协议实现均已切换为 EasyLink。
 
-```text
-AppScope/                        应用级资源
-entry/src/main/ets/entryability  HarmonyOS 入口能力
-entry/src/main/ets/pages/        Home / History / Settings
-entry/src/main/ets/services/     服务端通信、本地存储、轮询
-entry/src/main/ets/utils/        主题、剪贴板、图片等工具
-entry/src/main/resources/        模块资源与本地化文案
+## 安全与同步说明
+
+- API Key 保存在 HarmonyOS Preferences 中，不写入日志。
+- 本地历史数据库只缓存 metadata，不持久化下载的图片内容。
+- 对象直传 PUT 成功后，`upload-complete` 失败不会回退到 legacy 上传，避免重复对象和重复流量计费。
+- API Key/额度/协议类 4xx 错误不会被兼容回退掩盖。
+- 自动同步仅在应用前台运行，进入后台会停止轮询。
+
+## 测试
+
+不依赖 DevEco 的脚本测试：
+
+```bash
+node --test test/*.test.cjs
 ```
 
-## 协议与兼容性说明
-
-本项目与上游 `SyncClipboard` 服务端接口保持兼容，主要依赖：
-
-- `GET /SyncClipboard.json`
-- `PUT /SyncClipboard.json`
-- `POST /api/history/query`
-- `POST /api/history`
-- `GET /api/history/{profileId}`
-
-接口字段、哈希规则、历史记录模型，以主项目文档与实现为准。  
-若上游协议升级，本客户端亦需同步适配。
-
-## 致谢与引用
-
-本项目基于以下上游项目之协议、接口设计、服务端部署方案与整体生态而实现：
-
-- **SyncClipboard**  
-  <https://github.com/Jeric-X/SyncClipboard?tab=readme-ov-file>
-
-特别感谢上游作者与社区维护者提供：
-
-- 服务端实现
-- Docker / 独立部署方案
-- 协议与 API 说明
-- 多平台客户端生态
-
-若你因本项目受益，也请同时关注并支持上游主项目。
+完整 ArkTS 编译请使用上述 hvigor 包装脚本。
 
 ## License
 
-本项目采用 **MIT License**。详见 [LICENSE](./LICENSE)。
-
-上游主项目 `SyncClipboard` 同样采用 MIT License；本项目 README 中已明确引用并致谢其来源。
-
-## 图标权利声明
-
-本项目的应用图标及相关视觉标识，其权利归本项目作者所有。  
-未经明确授权，不得转载、复制、分发、修改或用于其他项目、产品、宣传材料及再发布场景。
+本项目采用 MIT License，详见 [LICENSE](./LICENSE)。
